@@ -152,6 +152,39 @@ CREATE TABLE IF NOT EXISTS admins (
     created_at INTEGER NOT NULL
 );
 
+-- Botun bulunduğu gruplar: /lock, /welcome ayarları burada tutulur
+CREATE TABLE IF NOT EXISTS tg_groups (
+    chat_id      INTEGER PRIMARY KEY,
+    title        TEXT NOT NULL DEFAULT '',
+    username     TEXT NOT NULL DEFAULT '',
+    chat_type    TEXT NOT NULL DEFAULT '',
+    active       INTEGER NOT NULL DEFAULT 1,
+    lock_on      INTEGER NOT NULL DEFAULT 0,
+    welcome_on   INTEGER NOT NULL DEFAULT 0,
+    welcome_text TEXT NOT NULL DEFAULT '',
+    updated_at   INTEGER NOT NULL
+);
+
+-- Gruplarda görülen üyeler (@kullanıcıadı / isimle arama için)
+CREATE TABLE IF NOT EXISTS group_members (
+    chat_id    INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    username   TEXT NOT NULL DEFAULT '',
+    first_name TEXT NOT NULL DEFAULT '',
+    last_name  TEXT NOT NULL DEFAULT '',
+    last_seen  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, user_id)
+);
+
+-- Admin panelinden gruba atılan videolar (aynı video aynı gruba tekrar atılmaz)
+CREATE TABLE IF NOT EXISTS group_sent (
+    chat_id  INTEGER NOT NULL,
+    media_id INTEGER NOT NULL,
+    sent_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, media_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gm_user    ON group_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_pd_time    ON pending_deletes(delete_at);
 CREATE INDEX IF NOT EXISTS idx_tx_user    ON transactions(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_um_user    ON user_media(user_id);
@@ -1014,6 +1047,10 @@ def done_delete(row_id):
     _exec("DELETE FROM pending_deletes WHERE id=?", (row_id,))
 
 
+def postpone_delete(row_id, delay):
+    _exec("UPDATE pending_deletes SET delete_at=? WHERE id=?", (_now() + int(delay), row_id))
+
+
 def get_media(media_id):
     return _one("SELECT * FROM media WHERE id=?", (media_id,))
 
@@ -1071,3 +1108,145 @@ def log_broadcast(admin_id, content_type, preview, total, success, failed):
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (admin_id, content_type, (preview or "")[:200], total, success, failed, _now()),
     )
+
+
+# ---- gruplar (moderasyon + gruba video) ----
+def touch_group(chat_id, title="", username="", chat_type="", active=1):
+    """Grubu kaydeder/günceller (ayarlarını bozmaz)."""
+    _exec(
+        "INSERT INTO tg_groups (chat_id, title, username, chat_type, active, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, username=excluded.username, "
+        "chat_type=excluded.chat_type, active=excluded.active, updated_at=excluded.updated_at",
+        (chat_id, title or "", username or "", chat_type or "", 1 if active else 0, _now()),
+    )
+
+
+def get_group(chat_id):
+    return _one("SELECT * FROM tg_groups WHERE chat_id=?", (chat_id,))
+
+
+def list_groups(active_only=True):
+    sql = "SELECT * FROM tg_groups"
+    if active_only:
+        sql += " WHERE active=1"
+    return _all(sql + " ORDER BY title COLLATE NOCASE")
+
+
+def set_group_lock(chat_id, on):
+    _exec("UPDATE tg_groups SET lock_on=? WHERE chat_id=?", (1 if on else 0, chat_id))
+
+
+def set_group_welcome(chat_id, on, text=None):
+    if text is None:
+        _exec("UPDATE tg_groups SET welcome_on=? WHERE chat_id=?", (1 if on else 0, chat_id))
+    else:
+        _exec("UPDATE tg_groups SET welcome_on=?, welcome_text=? WHERE chat_id=?", (1 if on else 0, text, chat_id))
+
+
+def touch_member(chat_id, user_id, username, first_name, last_name):
+    _exec(
+        "INSERT INTO group_members (chat_id, user_id, username, first_name, last_name, last_seen) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(chat_id, user_id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, "
+        "last_name=excluded.last_name, last_seen=excluded.last_seen",
+        (chat_id, user_id, username or "", first_name or "", last_name or "", _now()),
+    )
+
+
+def find_members(query, chat_id=None, limit=10):
+    """Görülen üyelerde arama: sayı = ID, @ad = kullanıcı adı, diğerleri ad/soyad/kullanıcı adı içinde geçer.
+    Aynı kullanıcı birden fazla grupta görülmüşse tek satır (en yeni) döner."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    where, params = [], []
+    if q.lstrip("-").isdigit():
+        n = int(q)
+        if abs(n) > MAX_SQL_INT:
+            return []
+        where.append("user_id=?")
+        params.append(n)
+    elif q.startswith("@") or (" " not in q and q.replace("_", "").isalnum() and q.isascii()):
+        # önce tam kullanıcı adı; yoksa aşağıdaki bulanık arama devreye girer
+        rows = _all(
+            "SELECT user_id, username, first_name, last_name, MAX(last_seen) AS last_seen FROM group_members "
+            "WHERE LOWER(username)=LOWER(?) GROUP BY user_id ORDER BY last_seen DESC LIMIT ?",
+            (q.lstrip("@"), limit),
+        )
+        if rows:
+            return rows
+        like = "%" + q.lstrip("@").replace("%", "").replace("_", "\\_") + "%"
+        where.append("(username LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\')")
+        params += [like, like, like]
+    else:
+        like = "%" + q.replace("%", "").replace("_", "\\_") + "%"
+        where.append("(username LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\' "
+                     "OR (first_name || ' ' || last_name) LIKE ? ESCAPE '\\')")
+        params += [like, like, like, like]
+    if chat_id is not None:
+        where.append("chat_id=?")
+        params.append(chat_id)
+    params.append(limit)
+    return _all(
+        "SELECT user_id, username, first_name, last_name, MAX(last_seen) AS last_seen FROM group_members "
+        f"WHERE {' AND '.join(where)} GROUP BY user_id ORDER BY last_seen DESC LIMIT ?",
+        tuple(params),
+    )
+
+
+def member_groups(user_id, limit=5):
+    return _all(
+        "SELECT g.title, g.chat_id FROM group_members m JOIN tg_groups g ON g.chat_id=m.chat_id "
+        "WHERE m.user_id=? ORDER BY m.last_seen DESC LIMIT ?",
+        (user_id, limit),
+    )
+
+
+def search_bot_users(query, limit=10):
+    """Botun kendi kullanıcı tablosunda ad / kullanıcı adı araması."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    like = "%" + q.lstrip("@").replace("%", "").replace("_", "\\_") + "%"
+    return _all(
+        "SELECT * FROM users WHERE username LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' "
+        "ORDER BY last_active DESC LIMIT ?",
+        (like, like, limit),
+    )
+
+
+def video_pool_counts(chat_id, cat_id):
+    """Gruba henüz atılmamış video sayıları: {tür: adet} (yalnızca video türleri, albüm üyeleri hariç)."""
+    rows = _all(
+        "SELECT m.file_type, COUNT(*) AS n FROM media m WHERE m.category_id=? AND m.in_album=0 "
+        "AND m.file_type LIKE 'video%' "
+        "AND NOT EXISTS (SELECT 1 FROM group_sent gs WHERE gs.chat_id=? AND gs.media_id=m.id) "
+        "GROUP BY m.file_type",
+        (cat_id, chat_id),
+    )
+    return {r["file_type"]: r["n"] for r in rows}
+
+
+def pick_group_videos(chat_id, cat_id, ftypes, limit):
+    """Gruba daha önce atılmamış rastgele videolar (limit=0 → hepsi)."""
+    marks = ",".join("?" for _ in ftypes)
+    sql = (
+        f"SELECT m.* FROM media m WHERE m.category_id=? AND m.in_album=0 AND m.file_type IN ({marks}) "
+        "AND NOT EXISTS (SELECT 1 FROM group_sent gs WHERE gs.chat_id=? AND gs.media_id=m.id) ORDER BY RANDOM()"
+    )
+    params = [cat_id, *ftypes, chat_id]
+    if limit and limit > 0:
+        sql += " LIMIT ?"
+        params.append(limit)
+    return _all(sql, tuple(params))
+
+
+def mark_group_sent(chat_id, media_id):
+    _exec("INSERT OR IGNORE INTO group_sent (chat_id, media_id, sent_at) VALUES (?, ?, ?)", (chat_id, media_id, _now()))
+
+
+def reset_group_sent(chat_id, cat_id):
+    n, _ = _exec(
+        "DELETE FROM group_sent WHERE chat_id=? AND media_id IN (SELECT id FROM media WHERE category_id=?)",
+        (chat_id, cat_id),
+    )
+    return n

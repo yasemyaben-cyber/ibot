@@ -58,6 +58,8 @@ def main():
     import categories  # noqa: F401
     import sources  # noqa: F401
     import admin  # noqa: F401
+    import group_tools  # noqa: F401  (/ban /mute /id /lock /welcome)
+    import groupvideo  # noqa: F401  (Admin > Gruba Video Gönder)
 
     import autodelete
 
@@ -69,6 +71,11 @@ def main():
         from telebot import types
 
         bot.set_my_commands([types.BotCommand("start", "Botu başlat")])
+        # Grup yöneticilerinin komut menüsü
+        bot.set_my_commands(
+            [types.BotCommand(c, d) for c, d in group_tools.ADMIN_COMMANDS],
+            scope=types.BotCommandScopeAllChatAdministrators(),
+        )
     except Exception:
         pass
 
@@ -80,7 +87,7 @@ def main():
                 timeout=20,
                 long_polling_timeout=20,
                 skip_pending=first,  # yalnızca ilk açılışta eski güncellemeleri at; çökme sonrası basılan tuşlar kaybolmasın
-                allowed_updates=["message", "callback_query", "channel_post"],
+                allowed_updates=["message", "callback_query", "channel_post", "my_chat_member"],
             )
         except KeyboardInterrupt:
             log.info("Bot durduruldu.")

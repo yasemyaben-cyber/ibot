@@ -227,6 +227,7 @@ def admin_home():
             [_b("📂 Kategoriler", "adm:cats"), _b("📊 İstatistikler", "adm:stats")],
             [_b("🎬 Başlangıç Ayarı", "adm:start"), _b("📢 Duyuru", "adm:bc")],
             [_b("⚙️ Ayarlar", "adm:settings"), _b("✨ Premium Emoji", "adm:pe")],
+            [_b("📤 Gruba Video Gönder", "adm:gv")],
             [_b("👮 Adminler", "adm:admins")],
             [_b("🏠 Ana Menü", "menu:main")],
         ]

@@ -499,6 +499,48 @@ class VCoinDBTests(unittest.TestCase):
         for key in ("users", "active", "banned", "referrals", "distributed", "spent", "categories", "media"):
             self.assertIn(key, s)
 
+    def test_group_settings_and_members(self):
+        db.touch_group(-1001, "Grup A", "grupa", "supergroup")
+        g = db.get_group(-1001)
+        self.assertEqual((g["lock_on"], g["welcome_on"]), (0, 0))
+        db.set_group_lock(-1001, True)
+        db.set_group_welcome(-1001, True, "Merhaba {isim}")
+        db.touch_group(-1001, "Grup A (yeni ad)", "grupa", "supergroup")  # ayarları bozmaz
+        g = db.get_group(-1001)
+        self.assertEqual((g["lock_on"], g["welcome_on"], g["welcome_text"]), (1, 1, "Merhaba {isim}"))
+        db.set_group_welcome(-1001, False)
+        self.assertEqual(db.get_group(-1001)["welcome_text"], "Merhaba {isim}")  # kapatınca metin silinmez
+        db.touch_member(-1001, 501, "Ahmet_K", "Ahmet", "Yilmaz")
+        self.assertEqual([r["user_id"] for r in db.find_members("@ahmet_k")], [501])
+        self.assertEqual([r["user_id"] for r in db.find_members("Ahmet Yilmaz")], [501])
+        self.assertEqual([r["user_id"] for r in db.find_members("501")], [501])
+        self.assertEqual(db.find_members("yok", -1001), [])
+
+    def test_group_video_pool(self):
+        cid = db.add_category("GrupVideoKat")
+        for i, ft in enumerate(["video_long", "video_short", "video", "photo"]):
+            db._exec(
+                "INSERT INTO media (category_id, title, file_id, file_type, price, created_at) VALUES (?, '', ?, ?, 0, 1)",
+                (cid, f"gv{i}", ft),
+            )
+        gid = -1002
+        self.assertEqual(sum(db.video_pool_counts(gid, cid).values()), 3)  # foto sayılmaz
+        one = db.pick_group_videos(gid, cid, ("video_long", "video_short", "video"), 1)
+        self.assertEqual(len(one), 1)
+        db.mark_group_sent(gid, one[0]["id"])
+        self.assertEqual(sum(db.video_pool_counts(gid, cid).values()), 2)  # aynı video tekrar seçilmez
+        self.assertEqual(len(db.pick_group_videos(gid, cid, ("video_long", "video_short", "video"), 0)), 2)
+        self.assertEqual(sum(db.video_pool_counts(-1003, cid).values()), 3)  # başka grup etkilenmez
+        db.reset_group_sent(gid, cid)
+        self.assertEqual(sum(db.video_pool_counts(gid, cid).values()), 3)
+
+    def test_postpone_delete(self):
+        db.schedule_delete(1, 2, -5)
+        row = [r for r in db.due_deletes() if r["message_id"] == 2][0]
+        db.postpone_delete(row["id"], 60)
+        self.assertFalse([r for r in db.due_deletes() if r["id"] == row["id"]])
+        db.done_delete(row["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

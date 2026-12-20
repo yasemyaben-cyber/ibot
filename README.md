@@ -15,6 +15,8 @@ user.py        /start, üyelik doğrulama, ana menü, bakiye, profil
 referral.py    Referans bağlantısı, istatistik, ödül bildirimi
 categories.py  Kategoriler, türe göre rastgele içerik satın alma (aynı içerik kişiye 1 kez)
 premium_emoji.py  Premium emoji (kategori/buton ikonları, isteğe bağlı otomatik çeviri) + buton rengi
+group_tools.py Grup komutları: /ban /unban /mute /unmute /id /lock /welcome
+groupvideo.py  Admin > 📤 Gruba Video Gönder (tekli / toplu)
 admin.py       Admin paneli (kullanıcı, coin, kategori, istatistik, başlangıç ayarı, duyuru)
 test_db.py     Veritabanı birim testleri
 ```
@@ -47,6 +49,31 @@ test_db.py     Veritabanı birim testleri
    - **👁 Önizleme** ile kontrol et.
 
 Özel (davet bağlantılı) kanallar için kontrol alanına `-100...` şeklinde sayısal kanal ID'si girilmelidir.
+
+## Grup yönetimi ve gruba video gönderme
+
+Botu gruba **yönetici** yap (Üyeleri kısıtla + Mesajları sil yetkileri). Komutları yalnızca grup yöneticileri
+(ve botun adminleri) kullanabilir. Bot cevapları 30 sn sonra kendiliğinden silinir.
+
+| Komut | Ne yapar |
+|---|---|
+| `/ban` | Mesaja yanıt vererek ya da `/ban @kullanici` / `/ban 123456` ile gruptan banlar. `/unban` banı kaldırır. |
+| `/mute` | Susturur. Süreli: `/mute 30m`, `/mute 2h`, `/mute 1d` (dk / sa / g). Süresizse süre yazma. `/unmute` kaldırır. |
+| `/id` | `/id @kullanici`, `/id 123456`, `/id Ad` ya da yanıt vererek. Bilgiler komutu yazan yöneticiye **özelden** gelir, grup mesajı silinir. Yönetici önce bota özelden `/start` yazmış olmalı. |
+| `/lock` | Katıldı / ayrıldı / grup adı-fotoğrafı değişti / sesli sohbet gibi servis yazılarını siler. `/lock off` kapatır. |
+| `/welcome` | `/welcome Merhaba {isim}, {grup} grubuna hoş geldin!` ile ayarlar (ya da bir mesaja yanıt vererek). Premium emoji ve biçim korunur. `/welcome off` kapatır. Yer tutucular: `{isim}` `{ad}` `{kullanici}` `{id}` `{grup}`. |
+
+Notlar:
+- `@kullanıcıadı` ve isimle arama, botun grupta **gördüğü** üyeler üzerinden çalışır. Bot kullanıcıyı hiç görmediyse
+  mesajına yanıt vererek komutu yaz ya da ID kullan. Daha isabetli arama için BotFather > `/setprivacy` > **Disable**.
+- Premium emojinin bot mesajında görünmesi Telegram'ın kuralına bağlıdır; görünmezse normal emojiyle gönderilir.
+- Telegram, yöneticilere ban/mute yaptırmaz; bota da yetki verilmemişse işlem yetki hatası verir.
+
+**Admin > 📤 Gruba Video Gönder:** grup seç → kategori seç → video türü (uzun / kısa / video / hepsi) → *Tekli* ya da
+*Toplu* (5/10/20/50, hepsi veya elle sayı). Aynı video aynı gruba ikinci kez gitmez (kategori ekranından *Gönderim
+Geçmişini Sıfırla*). Toplu gönderim arka planda, Telegram sınırına uygun aralıkla yapılır; ⛔ Durdur ile kesilebilir.
+Grup listede yoksa gruba bir mesaj yaz ya da *Grup Ekle* ile ID / @kullanıcıadı gir. Gruba giden videolar 3 dk
+otomatik silmeye **tabi değildir**.
 
 ## Yeni özellikler
 
